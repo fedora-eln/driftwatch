@@ -1,16 +1,29 @@
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 
 from backend.api.routes import router
 from backend.config import Settings
 from backend.services.anitya import AnityaClient
 from backend.services.cache import TTLCache
 
+STATIC_DIR = Path(__file__).parent.parent / "static"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield
+    await app.state.anitya.close()
+
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     if settings is None:
         settings = Settings()
 
-    app = FastAPI(title="checkrel")
+    app = FastAPI(title="checkrel", lifespan=lifespan)
 
     app.state.cache = TTLCache(ttl_seconds=settings.cache_ttl_minutes * 60)
     app.state.anitya = AnityaClient(base_url=settings.anitya_base_url)
@@ -18,4 +31,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(router)
 
+    if STATIC_DIR.is_dir():
+        app.mount("/", StaticFiles(directory=STATIC_DIR, html=True))
+
     return app
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    s = Settings()
+    uvicorn.run(
+        "backend.main:create_app",
+        factory=True,
+        host=s.host,
+        port=s.port,
+        reload=True,
+    )
