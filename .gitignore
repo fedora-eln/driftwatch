@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+.idea/
+*.iml
+node_modules/
+dist/
+static/
+.env
+.superpowers/
