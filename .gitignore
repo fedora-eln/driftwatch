@@ -8,3 +8,5 @@ dist/
 static/
 .env
 .superpowers/
+*.egg-info/
+.pytest_cache/
