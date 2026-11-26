@@ -1,0 +1,9 @@
+services:
+  checkrel:
+    build: .
+    ports:
+      - "${CHECKREL_PORT:-8000}:8000"
+    environment:
+      - CHECKREL_CACHE_TTL_MINUTES=${CHECKREL_CACHE_TTL_MINUTES:-20}
+      - CHECKREL_ANITYA_BASE_URL=${CHECKREL_ANITYA_BASE_URL:-https://release-monitoring.org}
+    restart: unless-stopped
