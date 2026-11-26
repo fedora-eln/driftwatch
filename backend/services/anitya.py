@@ -2,6 +2,7 @@ import httpx
 
 DISTROS = [
     {"key": "fedora", "label": "Fedora", "anitya_name": "Fedora"},
+    {"key": "centos_stream", "label": "CentOS Stream", "anitya_name": "CentOS Stream"},
     {"key": "rhel", "label": "RHEL", "anitya_name": "RHEL"},
     {"key": "epel", "label": "Fedora EPEL", "anitya_name": "Fedora EPEL"},
     {"key": "rocky", "label": "Rocky Linux", "anitya_name": "Rocky Linux"},

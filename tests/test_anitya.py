@@ -103,6 +103,7 @@ class TestDistros:
     def test_all_expected_distros_defined(self):
         keys = [d["key"] for d in DISTROS]
         assert "fedora" in keys
+        assert "centos_stream" in keys
         assert "rhel" in keys
         assert "epel" in keys
         assert "rocky" in keys
