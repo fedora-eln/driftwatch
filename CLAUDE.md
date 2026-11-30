@@ -4,11 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-**checkrel** — Web app for side-by-side package version comparison across Red Hat family distributions. Uses the release-monitoring.org (Anitya) API.
+**checkrel** — Web app that reports ELN/Fedora package freshness versus upstream. Compares Anitya upstream versions (via Fedora mapping) to Koji package versions for Rawhide, F45–F43, EPEL10–8, and ELN.
+
+Not a multi-distro search/compare tool: no Repology; no RHEL/Rocky/Alma side-by-side compare.
 
 ## Tech Stack
 
-- **Backend:** Python 3.14+, FastAPI, httpx, uvicorn, pydantic-settings
+- **Backend:** Python 3.14+, FastAPI, httpx, stdlib `xmlrpc.client` (Koji), uvicorn, pydantic-settings
 - **Frontend:** Vue 3, Vite
 - **Container:** Podman, Podman Compose
 
@@ -24,6 +26,7 @@ python -m backend.main              # starts on :8000
 cd frontend && npm install && npx vite  # starts on :5173, proxies /api to :8000
 
 # Tests
+# Note: some tests may be outdated until updated for the freshness report.
 python -m pytest -v                 # all backend tests
 python -m pytest tests/test_cache.py -v  # single test file
 
@@ -41,17 +44,27 @@ podman compose up        # serves on :8000
 
 ## Project Structure
 
+- `data/packages.txt` — static Fedora package names for the report
+- `data/ignore.txt` — packages excluded from the report
 - `backend/api/` — FastAPI routes and Pydantic schemas
-- `backend/services/anitya.py` — Anitya API client, distro definitions
+- `backend/services/packages.py` — load/filter package lists
+- `backend/services/anitya.py` — Anitya client (Fedora mapping → upstream)
+- `backend/services/koji.py` — Koji XML-RPC client (per-tag versions)
+- `backend/services/report.py` — assemble report rows, summary, status
 - `backend/services/cache.py` — in-memory TTL cache
 - `backend/config.py` — env-var settings (all prefixed `CHECKREL_`)
-- `frontend/src/components/` — SearchBar, DistroToggles, VersionTable
+- `frontend/src/components/` — DistroToggles, VersionTable
 - `frontend/src/composables/useApi.js` — API fetch helpers
 
-## Key API
+## API
 
-- Anitya REST API: `https://release-monitoring.org/api/v2/`
-- Available distros in Anitya: Fedora, RHEL, Fedora EPEL, Rocky Linux, AlmaLinux
+- `GET /api/report` — full freshness report (cached)
+- `GET /api/config` — distro columns and cache TTL
+
+## Data sources
+
+- **Anitya** (`https://release-monitoring.org/api/v2/`): Fedora mapping → upstream version
+- **Koji** (`https://koji.fedoraproject.org/kojihub`): latest versions for Rawhide, F45–F43, EPEL10–8, ELN
 
 ## Configuration
 
@@ -59,5 +72,8 @@ podman compose up        # serves on :8000
 |---|---|---|
 | `CHECKREL_CACHE_TTL_MINUTES` | `20` | Cache TTL in minutes |
 | `CHECKREL_ANITYA_BASE_URL` | `https://release-monitoring.org` | Anitya API URL |
+| `CHECKREL_KOJI_URL` | `https://koji.fedoraproject.org/kojihub` | Koji XML-RPC URL |
+| `CHECKREL_PACKAGES_FILE` | `data/packages.txt` | Package list path |
+| `CHECKREL_IGNORE_FILE` | `data/ignore.txt` | Ignore list path |
 | `CHECKREL_HOST` | `0.0.0.0` | Server bind host |
 | `CHECKREL_PORT` | `8000` | Server bind port |

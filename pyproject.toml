@@ -1,7 +1,7 @@
 [project]
 name = "checkrel"
 version = "0.1.0"
-description = "Package version comparison across Red Hat family distros"
+description = "ELN/Fedora package freshness report vs upstream (Anitya + Koji)"
 requires-python = ">=3.14"
 
 authors = [
