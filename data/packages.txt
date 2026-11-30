@@ -1,0 +1,4 @@
+# Sample ELN-relevant packages (replace with content-resolver export later)
+curl
+golang
+perl-XML-Atom

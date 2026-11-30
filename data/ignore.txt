@@ -1,0 +1,4 @@
+# No meaningful upstream
+fedora-release
+fedora-logos
+crypto-policies
