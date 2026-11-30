@@ -1,6 +1,6 @@
 <template>
   <div class="distro-toggles">
-    <span class="label">Distros:</span>
+    <span class="label">Columns:</span>
     <button
       v-for="distro in distros"
       :key="distro.key"

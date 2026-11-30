@@ -151,14 +151,28 @@ body {
   text-align: left;
 }
 
-.version-mapped {
+.summary {
+  padding: 10px 0;
+  font-size: 13px;
+  color: #94a3b8;
+  border-bottom: 1px solid #334155;
+}
+
+.version-mapped,
+.version-current {
   color: #34d399;
+  font-weight: 600;
+}
+
+.version-behind {
+  color: #fbbf24;
   font-weight: 600;
 }
 
 .version-unavailable {
   color: #64748b;
 }
+
 
 .legend {
   margin-top: 16px;
