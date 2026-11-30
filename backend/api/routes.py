@@ -1,90 +1,45 @@
-import asyncio
+from pathlib import Path
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 
 from backend.api.schemas import (
-    CompareResponse,
     ConfigResponse,
     DistroInfo,
-    DistroVersion,
-    SearchResponse,
-    SearchResult,
+    PackageRow,
+    ReportResponse,
+    ReportSummary,
 )
-from backend.services.anitya import DISTROS
+from backend.services.koji import KOJI_COLUMNS
+from backend.services.packages import load_package_names
+from backend.services.report import build_report
 
 router = APIRouter(prefix="/api")
 
 
-@router.get("/search", response_model=SearchResponse)
-async def search_packages(name: str, request: Request):
+@router.get("/report", response_model=ReportResponse)
+async def get_report(request: Request):
     cache = request.app.state.cache
-    anitya = request.app.state.anitya
-
-    cache_key = f"search:{name}"
-    cached = cache.get(cache_key)
+    cached = cache.get("report")
     if cached is not None:
         return cached
 
-    projects = await anitya.search_projects(name)
-    results = [
-        SearchResult(
-            id=p["id"],
-            name=p["name"],
-            homepage=p.get("homepage"),
-            latest_version=p.get("version"),
-        )
-        for p in projects
-    ]
-    response = SearchResponse(results=results)
-    cache.set(cache_key, response)
-    return response
-
-
-@router.get("/compare", response_model=CompareResponse)
-async def compare_package(project_id: int, name: str, request: Request):
-    cache = request.app.state.cache
-    anitya = request.app.state.anitya
-
-    cache_key = f"compare:{project_id}"
-    cached = cache.get(cache_key)
-    if cached is not None:
-        return cached
-
-    # Fetch upstream version and all distro mappings in parallel
-    async def fetch_mapping(distro):
-        mapping = await anitya.get_package_mapping(name, distro["anitya_name"])
-        return distro["key"], mapping
-
-    project_coro = anitya.search_projects(name)
-    mapping_coros = [fetch_mapping(d) for d in DISTROS]
-
-    results = await asyncio.gather(project_coro, *mapping_coros)
-    projects = results[0]
-    mappings = results[1:]
-
-    # Find the specific project by ID for the upstream version
-    project = next((p for p in projects if p["id"] == project_id), None)
-    upstream_version = project["version"] if project else None
-
-    # Build distro comparison
-    distro_data = {}
-    for key, mapping in mappings:
-        if mapping:
-            distro_data[key] = DistroVersion(
-                version=mapping.get("stable_version"),
-                mapped=True,
-                distro_name=mapping.get("name"),
-            )
-        else:
-            distro_data[key] = DistroVersion(mapped=False)
-
-    response = CompareResponse(
-        project_id=project_id,
-        name=name,
-        upstream_version=upstream_version,
-        distros=distro_data,
+    settings = request.app.state.settings
+    names = load_package_names(
+        Path(settings.packages_file), Path(settings.ignore_file)
     )
-    cache.set(cache_key, response)
+    try:
+        raw = await build_report(
+            names, request.app.state.anitya, request.app.state.koji
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    response = ReportResponse(
+        generated_at=raw["generated_at"],
+        packages=[PackageRow(**p) for p in raw["packages"]],
+        summary=ReportSummary(**raw["summary"]),
+    )
+    cache.set("report", response)
     return response
 
 
@@ -92,6 +47,9 @@ async def compare_package(project_id: int, name: str, request: Request):
 async def get_config(request: Request):
     settings = request.app.state.settings
     return ConfigResponse(
-        distros=[DistroInfo(key=d["key"], label=d["label"]) for d in DISTROS],
+        distros=[
+            DistroInfo(key=c["key"], label=c["label"], default_visible=True)
+            for c in KOJI_COLUMNS
+        ],
         cache_ttl_minutes=settings.cache_ttl_minutes,
     )

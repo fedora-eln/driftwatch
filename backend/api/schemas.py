@@ -1,35 +1,33 @@
 from pydantic import BaseModel
 
 
-class SearchResult(BaseModel):
-    id: int
-    name: str
-    homepage: str | None = None
-    latest_version: str | None = None
-
-
-class SearchResponse(BaseModel):
-    results: list[SearchResult]
-
-
-class DistroVersion(BaseModel):
-    version: str | None = None
-    mapped: bool
-    distro_name: str | None = None
-
-
-class CompareResponse(BaseModel):
-    project_id: int
-    name: str
-    upstream_version: str | None = None
-    distros: dict[str, DistroVersion]
-
-
 class DistroInfo(BaseModel):
     key: str
     label: str
+    default_visible: bool = True
 
 
 class ConfigResponse(BaseModel):
     distros: list[DistroInfo]
     cache_ttl_minutes: int
+
+
+class PackageRow(BaseModel):
+    name: str
+    upstream: str | None
+    mapped: bool
+    versions: dict[str, str | None]
+    status: str
+
+
+class ReportSummary(BaseModel):
+    total: int
+    current: int
+    behind: int
+    unmapped: int
+
+
+class ReportResponse(BaseModel):
+    generated_at: str
+    packages: list[PackageRow]
+    summary: ReportSummary
