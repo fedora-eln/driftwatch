@@ -6,8 +6,13 @@ from backend.main import create_app
 
 
 @pytest.fixture
-def settings():
-    return Settings(anitya_base_url="https://release-monitoring.org")
+def settings(tmp_path):
+    return Settings(
+        anitya_base_url="https://release-monitoring.org",
+        report_cache_file=str(tmp_path / "report-cache.json"),
+        packages_file=str(tmp_path / "packages.txt"),
+        ignore_file=str(tmp_path / "ignore.txt"),
+    )
 
 
 @pytest.fixture

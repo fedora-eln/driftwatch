@@ -2,57 +2,12 @@ import httpx
 import pytest
 import respx
 
-from backend.services.anitya import DISTROS, AnityaClient
+from backend.services.anitya import AnityaClient
 
 
 @pytest.fixture
 def anitya():
     return AnityaClient(base_url="https://release-monitoring.org")
-
-
-class TestSearchProjects:
-    @respx.mock
-    async def test_search_returns_matching_projects(self, anitya):
-        respx.get(
-            "https://release-monitoring.org/api/v2/projects/",
-            params={"name": "curl", "items_per_page": "25"},
-        ).mock(
-            return_value=httpx.Response(
-                200,
-                json={
-                    "items": [
-                        {
-                            "id": 381,
-                            "name": "curl",
-                            "homepage": "https://curl.se",
-                            "version": "8.12.1",
-                            "backend": "custom",
-                        }
-                    ],
-                    "total_items": 1,
-                },
-            )
-        )
-
-        results = await anitya.search_projects("curl")
-        assert len(results) == 1
-        assert results[0]["id"] == 381
-        assert results[0]["name"] == "curl"
-        assert results[0]["version"] == "8.12.1"
-
-    @respx.mock
-    async def test_search_returns_empty_for_no_match(self, anitya):
-        respx.get(
-            "https://release-monitoring.org/api/v2/projects/",
-            params={"name": "nonexistent-pkg-xyz", "items_per_page": "25"},
-        ).mock(
-            return_value=httpx.Response(
-                200, json={"items": [], "total_items": 0}
-            )
-        )
-
-        results = await anitya.search_projects("nonexistent-pkg-xyz")
-        assert results == []
 
 
 class TestGetPackageMapping:
@@ -89,28 +44,63 @@ class TestGetPackageMapping:
         respx.get(
             "https://release-monitoring.org/api/v2/packages/",
             params={"name": "obscure-pkg", "distribution": "Fedora"},
-        ).mock(
-            return_value=httpx.Response(
-                200, json={"items": [], "total_items": 0}
-            )
-        )
+        ).mock(return_value=httpx.Response(200, json={"items": [], "total_items": 0}))
 
         mapping = await anitya.get_package_mapping("obscure-pkg", "Fedora")
         assert mapping is None
 
+    @respx.mock
+    async def test_searches_all_distros_when_distribution_none(self, anitya):
+        respx.get(
+            "https://release-monitoring.org/api/v2/packages/",
+            params={"name": "accel-config"},
+        ).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "distribution": "openSUSE",
+                            "name": "accel-config",
+                            "project": "idxd-config",
+                            "stable_version": "4.1.9",
+                            "version": "4.1.9",
+                        }
+                    ],
+                    "total_items": 1,
+                },
+            )
+        )
 
-class TestDistros:
-    def test_all_expected_distros_defined(self):
-        keys = [d["key"] for d in DISTROS]
-        assert "fedora" in keys
-        assert "centos_stream" in keys
-        assert "rhel" in keys
-        assert "epel" in keys
-        assert "rocky" in keys
-        assert "alma" in keys
+        mapping = await anitya.get_package_mapping("accel-config", None)
+        assert mapping is not None
+        assert mapping["project"] == "idxd-config"
+        assert mapping["distribution"] == "openSUSE"
 
-    def test_each_distro_has_required_fields(self):
-        for d in DISTROS:
-            assert "key" in d
-            assert "label" in d
-            assert "anitya_name" in d
+
+class TestGetProjectByName:
+    @respx.mock
+    async def test_returns_exact_project(self, anitya):
+        respx.get(
+            "https://release-monitoring.org/api/v2/projects/",
+            params={"name": "idxd-config", "items_per_page": "25"},
+        ).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "id": 379854,
+                            "name": "idxd-config",
+                            "version": "4.1.9",
+                            "stable_versions": ["4.1.9"],
+                        }
+                    ],
+                    "total_items": 1,
+                },
+            )
+        )
+
+        project = await anitya.get_project_by_name("idxd-config")
+        assert project is not None
+        assert project["id"] == 379854

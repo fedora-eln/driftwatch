@@ -1,131 +1,4 @@
-import httpx
-import respx
-
-from backend.services.anitya import DISTROS
-
-
-class TestSearchEndpoint:
-    @respx.mock
-    async def test_search_returns_results(self, client):
-        respx.get(
-            "https://release-monitoring.org/api/v2/projects/",
-            params={"name": "curl", "items_per_page": "25"},
-        ).mock(
-            return_value=httpx.Response(
-                200,
-                json={
-                    "items": [
-                        {
-                            "id": 381,
-                            "name": "curl",
-                            "homepage": "https://curl.se",
-                            "version": "8.12.1",
-                        }
-                    ],
-                    "total_items": 1,
-                },
-            )
-        )
-
-        resp = await client.get("/api/search", params={"name": "curl"})
-        assert resp.status_code == 200
-        data = resp.json()
-        assert len(data["results"]) == 1
-        assert data["results"][0]["name"] == "curl"
-        assert data["results"][0]["latest_version"] == "8.12.1"
-
-    @respx.mock
-    async def test_search_empty_results(self, client):
-        respx.get(
-            "https://release-monitoring.org/api/v2/projects/",
-            params={"name": "zzz-no-match", "items_per_page": "25"},
-        ).mock(
-            return_value=httpx.Response(
-                200, json={"items": [], "total_items": 0}
-            )
-        )
-
-        resp = await client.get(
-            "/api/search", params={"name": "zzz-no-match"}
-        )
-        assert resp.status_code == 200
-        assert resp.json()["results"] == []
-
-    async def test_search_requires_name_param(self, client):
-        resp = await client.get("/api/search")
-        assert resp.status_code == 422
-
-
-class TestCompareEndpoint:
-    @respx.mock
-    async def test_compare_returns_distro_mappings(self, client):
-        respx.get(
-            "https://release-monitoring.org/api/v2/projects/",
-            params={"name": "curl", "items_per_page": "25"},
-        ).mock(
-            return_value=httpx.Response(
-                200,
-                json={
-                    "items": [
-                        {
-                            "id": 381,
-                            "name": "curl",
-                            "homepage": "https://curl.se",
-                            "version": "8.12.1",
-                        }
-                    ],
-                    "total_items": 1,
-                },
-            )
-        )
-
-        # Mock Fedora having the package
-        respx.get(
-            "https://release-monitoring.org/api/v2/packages/",
-            params={"name": "curl", "distribution": "Fedora"},
-        ).mock(
-            return_value=httpx.Response(
-                200,
-                json={
-                    "items": [
-                        {
-                            "distribution": "Fedora",
-                            "name": "curl",
-                            "project": "curl",
-                            "stable_version": "8.12.1",
-                            "version": "8.12.1",
-                        }
-                    ],
-                    "total_items": 1,
-                },
-            )
-        )
-
-        # Mock all other distros as empty
-        for distro in DISTROS:
-            if distro["anitya_name"] == "Fedora":
-                continue
-            respx.get(
-                "https://release-monitoring.org/api/v2/packages/",
-                params={
-                    "name": "curl",
-                    "distribution": distro["anitya_name"],
-                },
-            ).mock(
-                return_value=httpx.Response(
-                    200, json={"items": [], "total_items": 0}
-                )
-            )
-
-        resp = await client.get(
-            "/api/compare", params={"project_id": 381, "name": "curl"}
-        )
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["name"] == "curl"
-        assert data["upstream_version"] == "8.12.1"
-        assert data["distros"]["fedora"]["mapped"] is True
-        assert data["distros"]["rhel"]["mapped"] is False
+from backend.services.koji import KOJI_COLUMNS
 
 
 class TestConfigEndpoint:
@@ -133,8 +6,48 @@ class TestConfigEndpoint:
         resp = await client.get("/api/config")
         assert resp.status_code == 200
         data = resp.json()
-        assert len(data["distros"]) == len(DISTROS)
+        assert len(data["distros"]) == len(KOJI_COLUMNS)
         assert data["cache_ttl_minutes"] == 20
         keys = [d["key"] for d in data["distros"]]
-        assert "fedora" in keys
-        assert "rhel" in keys
+        assert "rawhide" in keys
+        assert "eln" in keys
+
+    async def test_config_has_page_size(self, client):
+        resp = await client.get("/api/config")
+        assert resp.json()["page_size"] == 15
+
+
+class TestSuggestEndpoint:
+    async def test_suggest_requires_query(self, client):
+        resp = await client.get("/api/suggest")
+        assert resp.status_code == 422
+
+    async def test_suggest_empty_cache(self, client):
+        resp = await client.get("/api/suggest", params={"q": "curl"})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["query"] == "curl"
+        assert data["suggestions"] == []
+
+
+class TestReportEndpoint:
+    async def test_report_empty_cache(self, client):
+        resp = await client.get("/api/report")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["packages"] == []
+        assert data["total"] == 0
+
+    async def test_report_pagination_params(self, client):
+        resp = await client.get("/api/report", params={"offset": 0, "limit": 5})
+        assert resp.status_code == 200
+        assert resp.json()["limit"] == 5
+
+
+class TestRefreshStatusEndpoint:
+    async def test_status_not_running(self, client):
+        resp = await client.get("/api/report/refresh/status")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["running"] is False
+        assert data["error"] is None
