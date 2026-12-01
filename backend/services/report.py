@@ -1,10 +1,21 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
+
+from backend.services.koji import KOJI_COLUMNS
+from backend.services.report_cache import save_report_cache
+
+logger = logging.getLogger(__name__)
 
 
 def compute_status(upstream: str | None, versions: dict[str, str | None]) -> str:
+    """Compute status for upstream and versions."""
+
+    logger.info("Computing status for %s", upstream)
     if upstream is None:
         return "unmapped"
     candidate = versions.get("eln") or versions.get("rawhide")
@@ -22,26 +33,216 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, int]:
     return summary
 
 
+def _version_from_project(project: dict[str, Any]) -> str | None:
+    version = project.get("version")
+    if version:
+        return version
+    stables = project.get("stable_versions") or []
+    return stables[0] if stables else None
+
+
+async def build_package_row(name: str, anitya, koji) -> dict[str, Any]:
+    """Live-fetch one package (Anitya + Koji) into a report row.
+
+    Always surfaces package name + upstream version when Anitya knows the
+    project, even if there is no Fedora distribution mapping.
+    """
+    checked_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    fedora_mapped = False
+    upstream: str | None = None
+    upstream_source: str | None = None
+    anitya_project: str | None = None
+    anitya_project_id: int | None = None
+
+    try:
+        mapping = await anitya.get_package_mapping(name, "Fedora")
+        if mapping is not None:
+            fedora_mapped = True
+            upstream = mapping.get("stable_version") or mapping.get("version")
+            upstream_source = "fedora_mapping"
+            anitya_project = mapping.get("project")
+        else:
+            # e.g. Fedora name accel-config maps elsewhere as openSUSE → idxd-config
+            mapping = await anitya.get_package_mapping(name, None)
+            if mapping is not None:
+                upstream = mapping.get("stable_version") or mapping.get("version")
+                upstream_source = "package_mapping"
+                anitya_project = mapping.get("project")
+            else:
+                project = await anitya.get_project_by_name(name)
+                if project is not None:
+                    upstream = _version_from_project(project)
+                    upstream_source = "anitya_project"
+                    anitya_project = project.get("name")
+                    anitya_project_id = project.get("id")
+
+        if anitya_project and anitya_project_id is None:
+            project = await anitya.get_project_by_name(anitya_project)
+            if project is not None:
+                anitya_project_id = project.get("id")
+                if not anitya_project:
+                    anitya_project = project.get("name")
+                if not upstream:
+                    upstream = _version_from_project(project)
+    except Exception:
+        logger.exception("Anitya failed for %s", name)
+
+    try:
+        versions = await koji.get_versions_for_package(name)
+    except Exception:
+        logger.exception("Koji failed for %s", name)
+        versions = {col["key"]: None for col in KOJI_COLUMNS}
+
+    return {
+        "name": name,
+        "upstream": upstream,
+        "mapped": fedora_mapped,
+        "upstream_source": upstream_source,
+        "anitya_project": anitya_project,
+        "anitya_project_id": anitya_project_id,
+        "versions": versions,
+        "status": compute_status(upstream, versions),
+        "checked_at": checked_at,
+    }
+
+
+def package_row_found(row: dict[str, Any]) -> bool:
+    """True if we have an upstream version and/or any distro version to show."""
+    if row.get("upstream"):
+        return True
+    versions = row.get("versions") or {}
+    return any(v is not None and v != "" for v in versions.values())
+
+
+async def _build_one(name: str, anitya, koji) -> dict[str, Any]:
+    return await build_package_row(name, anitya, koji)
+
+
+def _assemble(
+    packages: list[dict[str, Any]],
+    *,
+    packages_source: str | None,
+) -> dict[str, Any]:
+    packages = sorted(packages, key=lambda p: p["name"].lower())
+    return {
+        "generated_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "packages_source": packages_source,
+        "columns": [{"key": c["key"], "label": c["label"], "tag": c["tag"]} for c in KOJI_COLUMNS],
+        "packages": packages,
+        "summary": summarize(packages),
+        "build": {
+            "complete": True,
+            "processed": len(packages),
+            "total": len(packages),
+        },
+    }
+
+
+async def _save_partial(
+    cache_path: Path,
+    results: dict[str, dict[str, Any]],
+    *,
+    packages_source: str | None,
+    build_meta: dict[str, Any],
+    cache_lock: asyncio.Lock | None,
+) -> dict[str, Any]:
+    """Merge batch results into on-disk cache (preserves live-fetched rows)."""
+
+    async def write() -> dict[str, Any]:
+        from backend.services.report_cache import load_report_cache
+
+        existing = load_report_cache(cache_path)
+        by_name = {p["name"]: p for p in (existing.get("packages") or [])}
+        by_name.update(results)
+        partial = _assemble(
+            list(by_name.values()),
+            packages_source=packages_source or existing.get("packages_source"),
+        )
+        partial["build"] = build_meta
+        save_report_cache(cache_path, partial)
+        return partial
+
+    if cache_lock is not None:
+        async with cache_lock:
+            return await write()
+    return await write()
+
+
 async def build_report(
     package_names: list[str],
     anitya,
     koji,
+    *,
+    packages_source: str | None = None,
+    batch_size: int = 10,
+    concurrency: int = 3,
+    pause_seconds: float = 2.0,
+    cache_path: Path | None = None,
+    cache_lock: asyncio.Lock | None = None,
 ) -> dict[str, Any]:
-    packages: list[dict[str, Any]] = []
-    for name in package_names:
-        upstream = await anitya.get_upstream_version(name)
-        versions = await koji.get_versions_for_package(name)
-        packages.append(
-            {
-                "name": name,
-                "upstream": upstream,
-                "mapped": upstream is not None,
-                "versions": versions,
-                "status": compute_status(upstream, versions),
-            }
+    """Build report in batches to limit load on Anitya/Koji.
+
+    After each batch, optionally writes `cache_path` so progress survives
+    failures and the UI can show partial data. Merges with any packages
+    live-fetched into the cache during the refresh.
+    """
+    total = len(package_names)
+    batch_size = max(1, batch_size)
+    concurrency = max(1, concurrency)
+    results: dict[str, dict[str, Any]] = {}
+    processed = 0
+    final: dict[str, Any] | None = None
+
+    for start in range(0, total, batch_size):
+        batch = package_names[start : start + batch_size]
+        batch_num = start // batch_size + 1
+        batches_total = (total + batch_size - 1) // batch_size
+        logger.info(
+            "Report batch %s/%s (%s packages, concurrency=%s)",
+            batch_num,
+            batches_total,
+            len(batch),
+            concurrency,
         )
-    return {
-        "generated_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-        "packages": packages,
-        "summary": summarize(packages),
-    }
+
+        sem = asyncio.Semaphore(concurrency)
+
+        async def guarded(name: str) -> dict[str, Any]:
+            async with sem:
+                return await _build_one(name, anitya, koji)
+
+        rows = await asyncio.gather(*(guarded(n) for n in batch))
+        for row in rows:
+            results[row["name"]] = row
+        processed += len(batch)
+
+        build_meta = {
+            "complete": processed >= total,
+            "processed": processed,
+            "total": total,
+            "batch": batch_num,
+            "batches_total": batches_total,
+        }
+
+        if cache_path is not None:
+            final = await _save_partial(
+                cache_path,
+                results,
+                packages_source=packages_source,
+                build_meta=build_meta,
+                cache_lock=cache_lock,
+            )
+            logger.info(
+                "Saved partial cache %s/%s → %s",
+                processed,
+                total,
+                cache_path,
+            )
+
+        if processed < total and pause_seconds > 0:
+            logger.info("Pausing %.1fs before next batch", pause_seconds)
+            await asyncio.sleep(pause_seconds)
+
+    if final is not None:
+        return final
+    return _assemble(list(results.values()), packages_source=packages_source)

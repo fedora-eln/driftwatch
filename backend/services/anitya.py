@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 import httpx
@@ -6,26 +7,89 @@ logger = logging.getLogger(__name__)
 
 
 class AnityaClient:
-    def __init__(self, base_url: str):
+    def __init__(self, base_url: str, *, max_retries: int = 4):
         self._base_url = base_url.rstrip("/")
+        self._max_retries = max_retries
         self._client = httpx.AsyncClient(base_url=self._base_url, timeout=30.0)
 
-    async def get_package_mapping(
-        self, package_name: str, distribution: str = "Fedora"
-    ) -> dict | None:
-        resp = await self._client.get(
-            "/api/v2/packages/",
-            params={"name": package_name, "distribution": distribution},
-        )
-        resp.raise_for_status()
-        items = resp.json().get("items", [])
+    async def _get_json(self, path: str, params: dict) -> dict:
+        last_exc: Exception | None = None
+        for attempt in range(self._max_retries):
+            try:
+                resp = await self._client.get(path, params=params)
+                if resp.status_code in {429, 500, 502, 503, 504}:
+                    last_exc = httpx.HTTPStatusError(
+                        f"Anitya HTTP {resp.status_code}",
+                        request=resp.request,
+                        response=resp,
+                    )
+                    wait = 2**attempt
+                    logger.warning(
+                        "Anitya %s for %s — retry in %ss",
+                        resp.status_code,
+                        params,
+                        wait,
+                    )
+                    await asyncio.sleep(wait)
+                    continue
+                resp.raise_for_status()
+                return resp.json()
+            except (httpx.TransportError, httpx.TimeoutException) as exc:
+                last_exc = exc
+                wait = 2**attempt
+                logger.warning(
+                    "Anitya transport error %s — retry in %ss: %s",
+                    params,
+                    wait,
+                    exc,
+                )
+                await asyncio.sleep(wait)
+        if last_exc:
+            raise last_exc
+        return {}
+
+    async def get_package_mapping(self, package_name: str, distribution: str | None = "Fedora") -> dict | None:
+        """Look up a package→project mapping.
+
+        When ``distribution`` is None, search packages by name across all
+        distributions (useful when Fedora has no mapping but another distro does).
+        """
+        params: dict = {"name": package_name}
+        if distribution is not None:
+            params["distribution"] = distribution
+        data = await self._get_json("/api/v2/packages/", params)
+        items = data.get("items", [])
         return items[0] if items else None
 
+    async def get_project_by_name(self, name: str) -> dict | None:
+        """Look up an Anitya project by name (exact match preferred)."""
+        data = await self._get_json(
+            "/api/v2/projects/",
+            {"name": name, "items_per_page": 25},
+        )
+        items = data.get("items") or []
+        needle = name.lower()
+        for item in items:
+            if item.get("name", "").lower() == needle:
+                return item
+        return None
+
     async def get_upstream_version(self, package_name: str) -> str | None:
+        """Fedora mapping, then any-distro package mapping, then project name."""
         mapping = await self.get_package_mapping(package_name, "Fedora")
         if mapping is None:
+            mapping = await self.get_package_mapping(package_name, None)
+        if mapping is not None:
+            return mapping.get("stable_version") or mapping.get("version")
+
+        project = await self.get_project_by_name(package_name)
+        if project is None:
             return None
-        return mapping.get("stable_version") or mapping.get("version")
+        version = project.get("version")
+        if version:
+            return version
+        stables = project.get("stable_versions") or []
+        return stables[0] if stables else None
 
     async def close(self):
         await self._client.aclose()

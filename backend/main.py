@@ -1,4 +1,5 @@
-import os
+import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from backend.services.anitya import AnityaClient
 from backend.services.cache import TTLCache
 from backend.services.koji import KojiClient
 
+logger = logging.getLogger("Check-Rel")
 STATIC_DIR = Path(__file__).parent.parent / "static"
 
 
@@ -18,6 +20,7 @@ STATIC_DIR = Path(__file__).parent.parent / "static"
 async def lifespan(app: FastAPI):
     yield
     await app.state.anitya.close()
+    await app.state.koji.close()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -30,6 +33,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.anitya = AnityaClient(base_url=settings.anitya_base_url)
     app.state.koji = KojiClient(url=settings.koji_url)
     app.state.settings = settings
+    app.state.refresh_running = False
+    app.state.refresh_error = None
+    app.state.cache_lock = asyncio.Lock()
 
     app.include_router(router)
 

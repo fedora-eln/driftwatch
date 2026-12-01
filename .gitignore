@@ -10,3 +10,5 @@ static/
 .superpowers/
 *.egg-info/
 .pytest_cache/
+data/report-cache.json
+data/report-cache.json.tmp

@@ -1,5 +1,8 @@
+import logging
 import time
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 class TTLCache:
@@ -9,6 +12,7 @@ class TTLCache:
         self._time = time_func or time.time
 
     def get(self, key: str) -> Any | None:
+        logger.info("Getting %s", key)
         if key in self._store:
             ts, value = self._store[key]
             if self._time() - ts < self._ttl:
@@ -17,6 +21,7 @@ class TTLCache:
         return None
 
     def set(self, key: str, value: Any) -> None:
+        logger.info("Setting %s and value", key)
         self._store[key] = (self._time(), value)
 
     def clear(self) -> None:
