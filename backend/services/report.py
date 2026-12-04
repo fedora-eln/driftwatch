@@ -25,11 +25,19 @@ def compute_status(upstream: str | None, versions: dict[str, str | None]) -> str
 
 
 def summarize(rows: list[dict[str, Any]]) -> dict[str, int]:
-    summary = {"total": len(rows), "current": 0, "behind": 0, "unmapped": 0}
+    summary = {
+        "total": len(rows),
+        "current": 0,
+        "behind": 0,
+        "unmapped": 0,
+        "no_fedora_mapping": 0,
+    }
     for row in rows:
         key = row["status"]
         if key in summary:
             summary[key] += 1
+        if row.get("mapped") is False:
+            summary["no_fedora_mapping"] += 1
     return summary
 
 
@@ -207,8 +215,8 @@ async def build_report(
 
         sem = asyncio.Semaphore(concurrency)
 
-        async def guarded(name: str) -> dict[str, Any]:
-            async with sem:
+        async def guarded(name: str, _sem: asyncio.Semaphore = sem) -> dict[str, Any]:
+            async with _sem:
                 return await _build_one(name, anitya, koji)
 
         rows = await asyncio.gather(*(guarded(n) for n in batch))

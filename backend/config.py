@@ -6,6 +6,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 class Settings(BaseSettings):
+    title : str = "Driftwatch"
     cache_ttl_minutes: int = 20
     anitya_base_url: str = "https://release-monitoring.org"
     koji_url: str = "https://koji.fedoraproject.org/kojihub"
@@ -20,4 +21,4 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8000
 
-    model_config = {"env_prefix": "CHECKREL_"}
+    model_config = {"env_prefix": "DRIFTWATCH_"}

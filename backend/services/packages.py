@@ -26,7 +26,7 @@ def parse_package_names(text: str) -> list[str]:
             continue
         seen.add(line)
         names.append(line)
-        logger.info(f"Parsed %s names", len(names))
+        logger.info("Parsed %s names", len(names))
     return names
 
 

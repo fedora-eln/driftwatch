@@ -12,7 +12,7 @@ from backend.services.anitya import AnityaClient
 from backend.services.cache import TTLCache
 from backend.services.koji import KojiClient
 
-logger = logging.getLogger("Check-Rel")
+logger = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent.parent / "static"
 
 
@@ -27,7 +27,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings is None:
         settings = Settings()
 
-    app = FastAPI(title="checkrel", lifespan=lifespan)
+    app = FastAPI(title=settings.title, lifespan=lifespan)
 
     app.state.cache = TTLCache(ttl_seconds=settings.cache_ttl_minutes * 60)
     app.state.anitya = AnityaClient(base_url=settings.anitya_base_url)

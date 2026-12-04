@@ -1,16 +1,39 @@
 services:
-  check-rel:
-    container_name: check-rel
-    hostname: check-rel
+  driftwatch:
+    container_name: driftwatch
+    hostname: driftwatch
     build: .
     ports:
-      - "${CHECKREL_PORT:-8000}:8000"
+      - "${DRIFTWATCH_PORT:-8000}:8000"
     environment:
-      - CHECKREL_CACHE_TTL_MINUTES=${CHECKREL_CACHE_TTL_MINUTES:-20}
-      - CHECKREL_ANITYA_BASE_URL=${CHECKREL_ANITYA_BASE_URL:-https://release-monitoring.org}
-      - CHECKREL_REPORT_BATCH_SIZE=${CHECKREL_REPORT_BATCH_SIZE:-10}
-      - CHECKREL_REPORT_BATCH_CONCURRENCY=${CHECKREL_REPORT_BATCH_CONCURRENCY:-2}
-      - CHECKREL_REPORT_BATCH_PAUSE_SECONDS=${CHECKREL_REPORT_BATCH_PAUSE_SECONDS:-3}
+      - DRIFTWATCH_CACHE_TTL_MINUTES=${DRIFTWATCH_CACHE_TTL_MINUTES:-20}
+      - DRIFTWATCH_ANITYA_BASE_URL=${DRIFTWATCH_ANITYA_BASE_URL:-https://release-monitoring.org}
+      - DRIFTWATCH_REPORT_BATCH_SIZE=${DRIFTWATCH_REPORT_BATCH_SIZE:-10}
+      - DRIFTWATCH_REPORT_BATCH_CONCURRENCY=${DRIFTWATCH_REPORT_BATCH_CONCURRENCY:-2}
+      - DRIFTWATCH_REPORT_BATCH_PAUSE_SECONDS=${DRIFTWATCH_REPORT_BATCH_PAUSE_SECONDS:-3}
     volumes:
       - ./data:/app/data
-    restart: unless-stopped
+#    restart: unless-stopped
+
+  refresh:
+    container_name: driftwatch-refresh
+    build: .
+    volumes:
+      - ./data:/app/data
+    environment:
+      - DRIFTWATCH_ANITYA_BASE_URL=${DRIFTWATCH_ANITYA_BASE_URL:-https://release-monitoring.org}
+      - DRIFTWATCH_REPORT_BATCH_SIZE=${DRIFTWATCH_REPORT_BATCH_SIZE:-10}
+      - DRIFTWATCH_REPORT_BATCH_CONCURRENCY=${DRIFTWATCH_REPORT_BATCH_CONCURRENCY:-2}
+      - DRIFTWATCH_REPORT_BATCH_PAUSE_SECONDS=${DRIFTWATCH_REPORT_BATCH_PAUSE_SECONDS:-3}
+      - REFRESH_INTERVAL=${REFRESH_INTERVAL:-6h}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+          echo "$(date) Refreshing package list..."
+          python scripts/refresh_packages.py
+          echo "$(date) Rebuilding report cache..."
+          python scripts/refresh_report.py
+          echo "$(date) Done...."
+
+
+#    restart: unless-stopped

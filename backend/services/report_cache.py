@@ -10,7 +10,13 @@ def empty_cache() -> dict[str, Any]:
         "generated_at": None,
         "packages_source": None,
         "columns": [],
-        "summary": {"total": 0, "current": 0, "behind": 0, "unmapped": 0},
+        "summary": {
+            "total": 0,
+            "current": 0,
+            "behind": 0,
+            "unmapped": 0,
+            "no_fedora_mapping": 0,
+        },
         "packages": [],
     }
 
@@ -22,15 +28,24 @@ def load_report_cache(path: Path) -> dict[str, Any]:
     packages = data.get("packages") or []
     packages.sort(key=lambda p: p.get("name", "").lower())
     data["packages"] = packages
+    data["summary"] = _summarize(packages)
     return data
 
 
 def _summarize(packages: list[dict[str, Any]]) -> dict[str, int]:
-    summary = {"total": len(packages), "current": 0, "behind": 0, "unmapped": 0}
+    summary = {
+        "total": len(packages),
+        "current": 0,
+        "behind": 0,
+        "unmapped": 0,
+        "no_fedora_mapping": 0,
+    }
     for row in packages:
         key = row.get("status")
         if key in summary:
             summary[key] += 1
+        if row.get("mapped") is False:
+            summary["no_fedora_mapping"] += 1
     return summary
 
 
@@ -70,23 +85,32 @@ def query_packages(
     data: dict[str, Any],
     *,
     offset: int = 0,
-    limit: int = 15,
+    limit: int = 30,
     q: str | None = None,
+    mapped: bool | None = None,
+    status: str | None = None,
 ) -> dict[str, Any]:
     packages = data.get("packages") or []
+    if mapped is not None:
+        packages = [p for p in packages if p.get("mapped") is mapped]
+    if status is not None:
+        packages = [p for p in packages if p.get("status") == status]
     if q:
         needle = q.strip().lower()
-        matched = [p for p in packages if needle in p.get("name", "").lower()]
-        # Search returns matches from offset within the match list
-        total = len(matched)
-        page = matched[offset : offset + limit]
-    else:
-        total = len(packages)
-        page = packages[offset : offset + limit]
+        packages = [p for p in packages if needle in p.get("name", "").lower()]
+    total = len(packages)
+    page = packages[offset : offset + limit]
 
     return {
         "generated_at": data.get("generated_at"),
-        "summary": data.get("summary") or {"total": 0, "current": 0, "behind": 0, "unmapped": 0},
+        "summary": data.get("summary")
+        or {
+            "total": 0,
+            "current": 0,
+            "behind": 0,
+            "unmapped": 0,
+            "no_fedora_mapping": 0,
+        },
         "offset": offset,
         "limit": limit,
         "total": total,

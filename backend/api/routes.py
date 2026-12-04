@@ -31,22 +31,55 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api")
 
-PAGE_SIZE = 15
+PAGE_SIZE = 30
+
+
+def _eln_package_names(settings) -> set[str]:
+    """Allowed package names: Content Resolver ELN list minus ignore.txt."""
+    return set(load_package_names(Path(settings.packages_file), Path(settings.ignore_file)))
+
+
+def _prune_non_eln_packages(data: dict, allowed: set[str]) -> tuple[dict, int]:
+    """Drop cache rows that are not on the ELN package list."""
+    from backend.services.report_cache import _summarize
+
+    packages = data.get("packages") or []
+    kept = [p for p in packages if p.get("name") in allowed]
+    removed = len(packages) - len(kept)
+    if removed:
+        data = {**data, "packages": kept, "summary": _summarize(kept)}
+    else:
+        data = {**data, "summary": _summarize(packages)}
+    return data, removed
 
 
 def _load_cache_data(request: Request):
     settings = request.app.state.settings
     cache_path = Path(settings.report_cache_file)
     mem = request.app.state.cache
+    allowed = _eln_package_names(settings)
+
     if request.app.state.refresh_running:
         data = load_report_cache(cache_path)
+        data, removed = _prune_non_eln_packages(data, allowed)
+        if removed:
+            save_report_cache(cache_path, data)
         if data.get("packages"):
             mem.set("report_json", data)
         return data, cache_path
+
     data = mem.get("report_json")
     if data is None:
         data = load_report_cache(cache_path)
+        data, removed = _prune_non_eln_packages(data, allowed)
+        if removed:
+            save_report_cache(cache_path, data)
         if data.get("packages"):
+            mem.set("report_json", data)
+    else:
+        data, removed = _prune_non_eln_packages(data, allowed)
+        if removed:
+            save_report_cache(cache_path, data)
             mem.set("report_json", data)
     return data, cache_path
 
@@ -57,23 +90,32 @@ async def get_report(
     offset: int = Query(0, ge=0),
     limit: int = Query(PAGE_SIZE, ge=1, le=100),
     q: str | None = Query(None, description="Substring match on package name"),
+    mapped: bool | None = Query(None, description="Filter by Anitya Fedora mapping (false = no Fedora mapping)"),
+    status: str | None = Query(
+        None,
+        pattern="^(current|behind|unmapped)$",
+        description="Filter by freshness status",
+    ),
 ):
     """Serve a page (or search hits) from the on-disk JSON report cache.
 
-    If searching for a package name that is not in the cache yet (e.g. while a
-    batched refresh is still running), live-fetch that one package and upsert it.
+    Live-fetch is only for ELN package names (packages.txt) missing from the
+    cache mid-refresh — never for arbitrary search strings.
     """
     data, cache_path = _load_cache_data(request)
     live_fetched = False
+    settings = request.app.state.settings
+    allowed = _eln_package_names(settings)
 
     needle = (q or "").strip()
-    # Only live-fetch for reasonably complete names (avoid "d" / first keystroke).
+    # Only live-fetch ELN packages missing from cache (e.g. mid-batch refresh).
     min_live = 2
-    if len(needle) >= min_live and find_package(data, needle) is None:
+    if len(needle) >= min_live and needle in allowed and find_package(data, needle) is None:
         async with request.app.state.cache_lock:
             data = load_report_cache(cache_path)
+            data, _ = _prune_non_eln_packages(data, allowed)
             if find_package(data, needle) is None:
-                logger.info("Live-fetching package missing from cache: %s", needle)
+                logger.info("Live-fetching ELN package missing from cache: %s", needle)
                 row = await build_package_row(needle, request.app.state.anitya, request.app.state.koji)
                 if package_row_found(row):
                     data = upsert_package(data, row)
@@ -81,15 +123,17 @@ async def get_report(
                     request.app.state.cache.set("report_json", data)
                     live_fetched = True
 
-    page = query_packages(data, offset=offset, limit=limit, q=q)
+    page = query_packages(data, offset=offset, limit=limit, q=q, mapped=mapped, status=status)
     if live_fetched and needle:
         exact = find_package(data, needle)
-        if exact and not any(p.get("name", "").lower() == needle.lower() for p in page["packages"]):
-            page["packages"] = sorted(
-                [*page["packages"], exact],
-                key=lambda p: p["name"].lower(),
-            )
-            page["total"] = max(page["total"], len(page["packages"]))
+        if exact and (mapped is None or exact.get("mapped") is mapped):
+            if status is None or exact.get("status") == status:
+                if not any(p.get("name", "").lower() == needle.lower() for p in page["packages"]):
+                    page["packages"] = sorted(
+                        [*page["packages"], exact],
+                        key=lambda p: p["name"].lower(),
+                    )
+                    page["total"] = max(page["total"], len(page["packages"]))
 
     return ReportPageResponse(
         generated_at=page["generated_at"],
@@ -139,12 +183,18 @@ async def _run_report_refresh(app) -> None:
 
 @router.post("/report/package/{name}", response_model=PackageRow)
 async def refresh_one_package(name: str, request: Request):
-    """Live-refresh a single package and upsert it into the JSON cache."""
+    """Live-refresh a single ELN package and upsert it into the JSON cache."""
     name = name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Package name required")
 
     settings = request.app.state.settings
+    if name not in _eln_package_names(settings):
+        raise HTTPException(
+            status_code=404,
+            detail=(f"Package '{name}' is not on the ELN Content Resolver list (checkrel only tracks ELN packages)."),
+        )
+
     cache_path = Path(settings.report_cache_file)
 
     try:
@@ -160,6 +210,7 @@ async def refresh_one_package(name: str, request: Request):
 
     async with request.app.state.cache_lock:
         data = load_report_cache(cache_path)
+        data, _ = _prune_non_eln_packages(data, _eln_package_names(settings))
         data = upsert_package(data, row)
         save_report_cache(cache_path, data)
         request.app.state.cache.set("report_json", data)

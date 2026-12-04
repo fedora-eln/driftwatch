@@ -10,7 +10,7 @@ class DistroInfo(BaseModel):
 class ConfigResponse(BaseModel):
     distros: list[DistroInfo]
     cache_ttl_minutes: int
-    page_size: int = 15
+    page_size: int = 30
 
 
 class PackageRow(BaseModel):
@@ -30,6 +30,7 @@ class ReportSummary(BaseModel):
     current: int
     behind: int
     unmapped: int
+    no_fedora_mapping: int = 0
 
 
 class ReportPageResponse(BaseModel):
