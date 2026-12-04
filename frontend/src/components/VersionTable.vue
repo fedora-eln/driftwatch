@@ -110,9 +110,7 @@
       Current</span
     >
     <span
-      ><span
-        class="mr-1 inline-block h-2 w-2 rounded-full bg-cr-behind"
-      ></span>
+      ><span class="mr-1 inline-block h-2 w-2 rounded-full bg-cr-behind"></span>
       Behind</span
     >
     <span
@@ -142,8 +140,7 @@ const visibleDistros = computed(() =>
 
 function versionClass(version, upstream) {
   if (version == null || version === "") return "font-semibold text-cr-muted";
-  if (upstream && version === upstream)
-    return "font-semibold text-cr-current";
+  if (upstream && version === upstream) return "font-semibold text-cr-current";
   return "font-semibold text-cr-behind";
 }
 

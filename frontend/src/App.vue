@@ -78,7 +78,9 @@
                 :key="s.name"
                 :class="[
                   'flex cursor-pointer justify-between gap-3 px-3 py-2 text-sm',
-                  i === suggestIndex ? 'bg-cr-muted-bg' : 'hover:bg-cr-muted-bg',
+                  i === suggestIndex
+                    ? 'bg-cr-muted-bg'
+                    : 'hover:bg-cr-muted-bg',
                 ]"
                 role="option"
                 @mousedown.prevent="selectSuggestion(s)"
@@ -207,9 +209,7 @@ const SEARCH_MIN_CHARS = 2;
 
 const route = useRoute();
 const isUnmappedView = computed(() => route.name === "unmapped");
-const mappedFilter = computed(() =>
-  isUnmappedView.value ? false : undefined,
-);
+const mappedFilter = computed(() => (isUnmappedView.value ? false : undefined));
 
 const statusOptions = [
   { value: "all", label: "All" },
