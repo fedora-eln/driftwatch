@@ -55,13 +55,19 @@ class TestPackageRowFound:
 class TestSummarize:
     def test_counts(self):
         rows = [
-            {"status": "current"},
-            {"status": "current"},
-            {"status": "behind"},
-            {"status": "unmapped"},
+            {"status": "current", "mapped": True},
+            {"status": "current", "mapped": True},
+            {"status": "behind", "mapped": False},
+            {"status": "unmapped", "mapped": False},
         ]
         s = summarize(rows)
-        assert s == {"total": 4, "current": 2, "behind": 1, "unmapped": 1}
+        assert s == {
+            "total": 4,
+            "current": 2,
+            "behind": 1,
+            "unmapped": 1,
+            "no_fedora_mapping": 2,
+        }
 
 
 @respx.mock

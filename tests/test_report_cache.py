@@ -13,16 +13,28 @@ from backend.services.report_cache import (
 )
 
 
-def _make_cache(names, *, status="current"):
+def _make_cache(names, *, status="current", mapped=True):
     return {
         "generated_at": "2026-01-01T00:00:00Z",
         "packages_source": None,
         "columns": [],
         "packages": [
-            {"name": n, "upstream": "1.0", "mapped": True, "versions": {}, "status": status}
+            {
+                "name": n,
+                "upstream": "1.0",
+                "mapped": mapped,
+                "versions": {},
+                "status": status,
+            }
             for n in names
         ],
-        "summary": {"total": len(names), "current": len(names), "behind": 0, "unmapped": 0},
+        "summary": {
+            "total": len(names),
+            "current": len(names),
+            "behind": 0,
+            "unmapped": 0,
+            "no_fedora_mapping": 0 if mapped else len(names),
+        },
     }
 
 
@@ -82,6 +94,59 @@ class TestQueryPackages:
         assert page["packages"] == []
         assert page["total"] == 0
 
+    def test_mapped_false_filter(self):
+        data = {
+            "generated_at": "2026-01-01T00:00:00Z",
+            "packages": [
+                {"name": "curl", "mapped": True, "status": "current", "upstream": "1", "versions": {}},
+                {
+                    "name": "accel-config",
+                    "mapped": False,
+                    "status": "behind",
+                    "upstream": "4.1.9",
+                    "versions": {},
+                },
+                {
+                    "name": "zip",
+                    "mapped": False,
+                    "status": "unmapped",
+                    "upstream": None,
+                    "versions": {},
+                },
+            ],
+            "summary": {},
+        }
+        page = query_packages(data, mapped=False, limit=30)
+        assert [p["name"] for p in page["packages"]] == ["accel-config", "zip"]
+        assert page["total"] == 2
+
+    def test_mapped_filter_with_search(self):
+        data = {
+            "generated_at": "2026-01-01T00:00:00Z",
+            "packages": [
+                {"name": "accel-config", "mapped": False, "status": "unmapped", "upstream": None, "versions": {}},
+                {"name": "curl", "mapped": True, "status": "current", "upstream": "1", "versions": {}},
+                {"name": "libaccel", "mapped": False, "status": "unmapped", "upstream": None, "versions": {}},
+            ],
+            "summary": {},
+        }
+        page = query_packages(data, mapped=False, q="accel")
+        assert [p["name"] for p in page["packages"]] == ["accel-config", "libaccel"]
+
+    def test_status_filter(self):
+        data = {
+            "generated_at": "2026-01-01T00:00:00Z",
+            "packages": [
+                {"name": "a", "mapped": True, "status": "current", "upstream": "1", "versions": {}},
+                {"name": "b", "mapped": True, "status": "behind", "upstream": "2", "versions": {}},
+                {"name": "c", "mapped": True, "status": "current", "upstream": "1", "versions": {}},
+            ],
+            "summary": {},
+        }
+        page = query_packages(data, status="behind")
+        assert [p["name"] for p in page["packages"]] == ["b"]
+        assert page["total"] == 1
+
 
 class TestSuggestPackages:
     def test_exact_first(self):
@@ -115,12 +180,12 @@ class TestEditDistanceLE1:
     @pytest.mark.parametrize(
         "a,b,expected",
         [
-            ("abc", "abc", True),   # equal
-            ("abc", "ab", True),    # deletion
-            ("ab", "abc", True),    # insertion
-            ("abc", "axc", True),   # substitution
+            ("abc", "abc", True),  # equal
+            ("abc", "ab", True),  # deletion
+            ("ab", "abc", True),  # insertion
+            ("abc", "axc", True),  # substitution
             ("abc", "xyz", False),  # too far
-            ("abc", "a", False),    # len diff > 1
+            ("abc", "a", False),  # len diff > 1
             ("", "", True),
             ("a", "", True),
             ("", "a", True),
@@ -140,6 +205,15 @@ class TestSaveAndLoadReportCache:
         names = [p["name"] for p in loaded["packages"]]
         assert names == ["curl", "wget"]  # sorted
         assert loaded["summary"]["total"] == 2
+        assert loaded["summary"]["no_fedora_mapping"] == 0
+
+    def test_load_recomputes_no_fedora_mapping(self, tmp_path):
+        path = tmp_path / "cache.json"
+        raw = _make_cache(["curl", "accel-config"])
+        raw["packages"][1]["mapped"] = False
+        path.write_text(json.dumps(raw))
+        loaded = load_report_cache(path)
+        assert loaded["summary"]["no_fedora_mapping"] == 1
 
     def test_missing_file(self, tmp_path):
         loaded = load_report_cache(tmp_path / "nope.json")

@@ -14,7 +14,7 @@ class TestConfigEndpoint:
 
     async def test_config_has_page_size(self, client):
         resp = await client.get("/api/config")
-        assert resp.json()["page_size"] == 15
+        assert resp.json()["page_size"] == 30
 
 
 class TestSuggestEndpoint:

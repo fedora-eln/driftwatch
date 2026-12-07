@@ -1,5 +1,3 @@
-from pathlib import Path
-
 from backend.services.packages import load_package_names, parse_package_names, write_packages_file
 
 

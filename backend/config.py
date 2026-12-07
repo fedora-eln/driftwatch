@@ -6,7 +6,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 class Settings(BaseSettings):
-    title : str = "Driftwatch"
+    title: str = "Driftwatch"
     cache_ttl_minutes: int = 20
     anitya_base_url: str = "https://release-monitoring.org"
     koji_url: str = "https://koji.fedoraproject.org/kojihub"
